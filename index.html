@@ -106,6 +106,16 @@ body{background:var(--night);color:var(--cream);font-family:"DM Sans",system-ui,
 .form-input{flex:1;min-width:0;min-height:52px;padding:0 22px;border:1px solid rgba(243,236,223,.35);border-radius:999px;background:rgba(243,236,223,.06);color:var(--cream);font:300 16px "DM Sans",sans-serif}
 .form-input::placeholder{color:var(--muted);opacity:1}
 .form-input.is-invalid{border-color:var(--persimmon);border-width:2px}
+/* phone: a country picker beside the number, matching the app's phone screen */
+.phone-field{flex:1;display:flex;gap:8px;min-width:0}
+.cc{position:relative;flex:0 0 auto;display:flex;align-items:center;gap:6px;min-height:52px;padding:0 16px 0 18px;border:1px solid rgba(243,236,223,.35);border-radius:999px;background:rgba(243,236,223,.06);color:var(--cream);font:400 16px "DM Sans",sans-serif}
+.cc .cc-flag{font-size:20px;line-height:1}
+.cc svg{width:12px;height:12px;stroke:var(--muted);fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.cc select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px}
+.cc:focus-within{outline:2px solid var(--pistachio);outline-offset:2px}
+.form-warning{display:none;align-items:center;gap:8px;padding:0 4px;font:500 13px "DM Sans",sans-serif;color:var(--muted)}
+.form-warning.is-shown{display:flex}
+.form-warning::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--persimmon);flex:0 0 auto}
 .form-submit{min-height:52px;border-radius:999px;border:0;background:var(--pistachio);color:var(--ink);font:500 15px "DM Sans",sans-serif;padding:0 26px;cursor:pointer}
 .form-submit:disabled{opacity:.7;cursor:default}
 .sms-opt-in{display:flex;align-items:flex-start;gap:12px;margin-top:6px;padding:0 4px}
@@ -177,8 +187,17 @@ body{background:var(--night);color:var(--cream);font-family:"DM Sans",system-ui,
           <input class="form-input" type="text" placeholder="Name" id="input-name" autocomplete="name" />
         </div>
         <div class="form-row">
-          <label class="visually-hidden" for="input-phone">phone number</label>
-          <input class="form-input" type="tel" placeholder="Phone number" id="input-phone" autocomplete="tel" />
+          <div class="phone-field">
+            <label class="cc">
+              <span class="visually-hidden">Country</span>
+              <span class="cc-flag" id="cc-flag" aria-hidden="true">🇺🇸</span>
+              <span id="cc-code" aria-hidden="true">+1</span>
+              <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg>
+              <select id="input-country" autocomplete="tel-country-code"></select>
+            </label>
+            <label class="visually-hidden" for="input-phone">phone number</label>
+            <input class="form-input" type="tel" inputmode="tel" placeholder="Phone number" id="input-phone" autocomplete="tel-national" />
+          </div>
           <button class="form-submit" type="button" onclick="handleSubmit()">Join the waitlist</button>
         </div>
         <div class="sms-opt-in">
@@ -187,6 +206,7 @@ body{background:var(--night);color:var(--cream);font-family:"DM Sans",system-ui,
             Yes, text me when hodgepodge opens. By checking this box, I agree to receive SMS messages from hodgepodge, including waitlist updates and hang notifications. Message &amp; data rates may apply. Reply STOP to opt out at any time. View our <a href="/privacy" target="_blank">privacy policy</a> and <a href="/terms" target="_blank">terms of service</a>.
           </label>
         </div>
+        <p class="form-warning" id="form-warning" role="alert"></p>
       </div>
       <div class="form-success" id="form-success">
         <p>you're on the list</p>
@@ -209,18 +229,79 @@ body{background:var(--night);color:var(--cream);font-family:"DM Sans",system-ui,
 </main>
 
 <script>
+    // the same countries and number rules as the app's phone screen (app/(auth)/phone.tsx)
+    const COUNTRIES = [
+      ['+1', '🇺🇸', 'United States'], ['+1', '🇨🇦', 'Canada'], ['+44', '🇬🇧', 'United Kingdom'],
+      ['+33', '🇫🇷', 'France'], ['+49', '🇩🇪', 'Germany'], ['+39', '🇮🇹', 'Italy'], ['+34', '🇪🇸', 'Spain'],
+      ['+31', '🇳🇱', 'Netherlands'], ['+61', '🇦🇺', 'Australia'], ['+64', '🇳🇿', 'New Zealand'],
+      ['+81', '🇯🇵', 'Japan'], ['+82', '🇰🇷', 'South Korea'], ['+86', '🇨🇳', 'China'], ['+91', '🇮🇳', 'India'],
+      ['+55', '🇧🇷', 'Brazil'], ['+52', '🇲🇽', 'Mexico'], ['+54', '🇦🇷', 'Argentina'],
+      ['+27', '🇿🇦', 'South Africa'], ['+971', '🇦🇪', 'UAE'], ['+65', '🇸🇬', 'Singapore']
+    ];
+    const countrySelect = document.getElementById('input-country');
+    const phoneInput = document.getElementById('input-phone');
+    const warning = document.getElementById('form-warning');
+    COUNTRIES.forEach(([code, flag, name], i) => {
+      const o = document.createElement('option');
+      o.value = i;
+      o.textContent = flag + ' ' + name + ' ' + code;
+      countrySelect.appendChild(o);
+    });
+    let digits = '';
+
+    function country() { return COUNTRIES[Number(countrySelect.value)]; }
+    function isNanp() { return country()[0] === '+1'; }
+    function formatUs(d) {
+      if (d.length > 6) return '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + ' ' + d.slice(6);
+      if (d.length > 3) return '(' + d.slice(0, 3) + ') ' + d.slice(3);
+      return d;
+    }
+    function cleanDigits(t) {
+      let d = t.replace(/\D/g, '');
+      if (isNanp()) d = d.replace(/^1(?=\d{10})/, '').slice(0, 10);
+      else d = d.replace(/^0/, '').slice(0, 14);
+      return d;
+    }
+    function isComplete() { return isNanp() ? digits.length === 10 : digits.length >= 6 && digits.length <= 14; }
+    function showWarning(text) {
+      warning.textContent = text;
+      warning.classList.toggle('is-shown', !!text);
+    }
+
+    phoneInput.addEventListener('input', () => {
+      digits = cleanDigits(phoneInput.value);
+      phoneInput.value = isNanp() ? formatUs(digits) : digits;
+      phoneInput.classList.remove('is-invalid');
+      showWarning('');
+    });
+    countrySelect.addEventListener('change', () => {
+      const [code, flag, name] = country();
+      document.getElementById('cc-flag').textContent = flag;
+      document.getElementById('cc-code').textContent = code;
+      countrySelect.setAttribute('aria-label', 'Country, ' + name + ' ' + code);
+      digits = '';
+      phoneInput.value = '';
+      phoneInput.classList.remove('is-invalid');
+      showWarning('');
+      phoneInput.focus();
+    });
+    countrySelect.setAttribute('aria-label', 'Country, United States +1');
+
     window.handleSubmit = async function() {
       const name = document.getElementById('input-name').value.trim();
-      const phone = document.getElementById('input-phone').value.trim();
       const smsConsent = document.getElementById('sms-consent').checked;
       const btn = document.querySelector('.form-submit');
+      const phoneOk = isComplete();
 
-      if (!name || !phone) {
-        document.getElementById('input-name').classList.toggle('is-invalid', !name);
-        document.getElementById('input-phone').classList.toggle('is-invalid', !phone);
+      document.getElementById('input-name').classList.toggle('is-invalid', !name);
+      phoneInput.classList.toggle('is-invalid', !phoneOk);
+      if (!name || !phoneOk) {
+        showWarning(!name ? 'Add your name to join' : digits.length ? 'That number looks incomplete' : 'Add your phone number to join');
         return;
       }
+      showWarning('');
 
+      const phone = country()[0] + digits;
       btn.textContent = 'saving...';
       btn.disabled = true;
 
@@ -238,7 +319,7 @@ body{background:var(--night);color:var(--cream);font-family:"DM Sans",system-ui,
           body: JSON.stringify({ name, phone, sms_consent: smsConsent })
         });
 
-        if (res.ok || res.status === 201) {
+        if (res.ok) {
           document.getElementById('waitlist-form').style.display = 'none';
           document.getElementById('form-success').style.display = 'block';
         } else {
@@ -247,8 +328,7 @@ body{background:var(--night);color:var(--cream);font-family:"DM Sans",system-ui,
       } catch (e) {
         btn.textContent = 'Join the waitlist';
         btn.disabled = false;
-        document.getElementById('input-phone').classList.add('is-invalid');
-        document.getElementById('input-phone').placeholder = 'something went wrong. try again.';
+        showWarning("Didn't save, try again");
       }
     }
 </script>
